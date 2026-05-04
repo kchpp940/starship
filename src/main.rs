@@ -591,4 +591,346 @@ mod command_boundary_tests {
             "print-config should have can_write_files = false"
         );
     }
+
+    #[test]
+    fn all_non_config_write_commands_have_correct_metadata() {
+        let commands = all_commands_variants();
+        let config_write_names: HashSet<_> = command::EXPECTED_CONFIG_WRITE_NAMES
+            .iter()
+            .copied()
+            .collect();
+
+        for cmd in &commands {
+            let meta = cmd.metadata();
+            let name = cmd.name();
+
+            if config_write_names.contains(&name) {
+                assert!(
+                    meta.is_configuration_writing(),
+                    "Command '{}' should be configuration_writing",
+                    name
+                );
+                assert!(
+                    meta.can_write_files,
+                    "Command '{}' should have can_write_files = true",
+                    name
+                );
+            } else {
+                assert!(
+                    !meta.is_configuration_writing(),
+                    "Command '{}' should NOT be configuration_writing",
+                    name
+                );
+                if name != "preset" {
+                    assert!(
+                        !meta.can_write_files,
+                        "Command '{}' should have can_write_files = false",
+                        name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn diagnostic_commands_are_not_configuration_writing() {
+        let diagnostic_commands = vec![
+            (Commands::BugReport, "bug-report"),
+            (Commands::Timings(Properties::default()), "timings"),
+            (Commands::Explain(Properties::default()), "explain"),
+            (
+                Commands::PrintConfig {
+                    default: false,
+                    name: vec![],
+                },
+                "print-config",
+            ),
+        ];
+
+        for (cmd, expected_name) in diagnostic_commands {
+            let meta = cmd.metadata();
+            let name = cmd.name();
+
+            assert_eq!(name, expected_name, "Command name mismatch");
+            assert!(
+                meta.is_read_only_diagnostic(),
+                "Command '{}' should be read_only_diagnostic",
+                name
+            );
+            assert!(
+                !meta.is_configuration_writing(),
+                "Command '{}' should NOT be configuration_writing",
+                name
+            );
+            assert!(
+                !meta.can_write_files,
+                "Command '{}' should have can_write_files = false",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn prompt_rendering_commands_are_not_configuration_writing() {
+        let prompt_commands = vec![
+            (
+                Commands::Prompt {
+                    right: false,
+                    profile: None,
+                    continuation: false,
+                    properties: Properties::default(),
+                },
+                "prompt",
+            ),
+            (
+                Commands::Module {
+                    name: None,
+                    list: false,
+                    properties: Properties::default(),
+                },
+                "module",
+            ),
+            (
+                Commands::Statusline {
+                    provider: Statuslines::ClaudeCode,
+                    profile: None,
+                    properties: Properties::default(),
+                },
+                "statusline",
+            ),
+        ];
+
+        for (cmd, expected_name) in prompt_commands {
+            let meta = cmd.metadata();
+            let name = cmd.name();
+
+            assert_eq!(name, expected_name, "Command name mismatch");
+            assert!(
+                meta.is_prompt_rendering(),
+                "Command '{}' should be prompt_rendering",
+                name
+            );
+            assert!(
+                !meta.is_configuration_writing(),
+                "Command '{}' should NOT be configuration_writing",
+                name
+            );
+            assert!(
+                !meta.is_read_only_diagnostic(),
+                "Command '{}' should NOT be read_only_diagnostic",
+                name
+            );
+            assert!(
+                !meta.can_write_files,
+                "Command '{}' should have can_write_files = false",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn shell_integration_commands_are_not_configuration_writing() {
+        let shell_commands = vec![
+            (
+                Commands::Init {
+                    shell: "bash".to_string(),
+                    print_full_init: false,
+                },
+                "init",
+            ),
+            (
+                Commands::Completions {
+                    shell: CompletionShell::Bash,
+                },
+                "completions",
+            ),
+        ];
+
+        for (cmd, expected_name) in shell_commands {
+            let meta = cmd.metadata();
+            let name = cmd.name();
+
+            assert_eq!(name, expected_name, "Command name mismatch");
+            assert!(
+                !meta.is_configuration_writing(),
+                "Command '{}' should NOT be configuration_writing",
+                name
+            );
+            assert!(
+                !meta.is_read_only_diagnostic(),
+                "Command '{}' should NOT be read_only_diagnostic",
+                name
+            );
+            assert!(
+                !meta.is_prompt_rendering(),
+                "Command '{}' should NOT be prompt_rendering",
+                name
+            );
+            assert!(
+                !meta.can_write_files,
+                "Command '{}' should have can_write_files = false",
+                name
+            );
+            assert!(
+                !meta.creates_context,
+                "Command '{}' should not create Context",
+                name
+            );
+            assert!(
+                !meta.parses_config,
+                "Command '{}' should not parse config",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn only_config_and_toggle_are_configuration_writing_variants() {
+        let commands = all_commands_variants();
+        let mut config_writing_count = 0;
+
+        for cmd in &commands {
+            let meta = cmd.metadata();
+            let name = cmd.name();
+
+            if meta.is_configuration_writing() {
+                config_writing_count += 1;
+                assert!(
+                    name == "config" || name == "toggle",
+                    "Only 'config' and 'toggle' should be configuration_writing, but '{}' is also marked",
+                    name
+                );
+                assert!(
+                    meta.can_write_files,
+                    "Command '{}' should have can_write_files = true",
+                    name
+                );
+            }
+        }
+
+        assert_eq!(
+            config_writing_count, 2,
+            "Expected exactly 2 configuration writing commands, got {}",
+            config_writing_count
+        );
+    }
+
+    #[test]
+    fn explicit_non_config_write_commands_from_command_rs_are_honored() {
+        let commands = all_commands_variants();
+        let config_write_names: HashSet<_> = command::EXPECTED_CONFIG_WRITE_NAMES
+            .iter()
+            .copied()
+            .collect();
+        let non_config_write_names: HashSet<_> = command::NON_CONFIG_WRITE_COMMANDS
+            .iter()
+            .copied()
+            .collect();
+
+        for cmd in &commands {
+            let name = cmd.name();
+
+            if config_write_names.contains(&name) {
+                assert!(
+                    !non_config_write_names.contains(&name),
+                    "Command '{}' is in both EXPECTED_CONFIG_WRITE_NAMES and NON_CONFIG_WRITE_COMMANDS",
+                    name
+                );
+            } else {
+                assert!(
+                    non_config_write_names.contains(&name),
+                    "Command '{}' is not in NON_CONFIG_WRITE_COMMANDS - add it to command.rs to ensure it's not accidentally marked as configuration writing",
+                    name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn command_metadata_matches_builtins() {
+        let test_cases = vec![
+            (Commands::BugReport, "bug-report", command::builtins::BUG_REPORT),
+            (Commands::Timings(Properties::default()), "timings", command::builtins::TIMINGS),
+            (Commands::Explain(Properties::default()), "explain", command::builtins::EXPLAIN),
+            (
+                Commands::PrintConfig {
+                    default: false,
+                    name: vec![],
+                },
+                "print-config",
+                command::builtins::PRINT_CONFIG,
+            ),
+            (
+                Commands::Config {
+                    name: None,
+                    value: None,
+                },
+                "config",
+                command::builtins::CONFIG,
+            ),
+            (
+                Commands::Toggle {
+                    name: "status".to_string(),
+                    value: "disabled".to_string(),
+                },
+                "toggle",
+                command::builtins::TOGGLE,
+            ),
+            (
+                Commands::Prompt {
+                    right: false,
+                    profile: None,
+                    continuation: false,
+                    properties: Properties::default(),
+                },
+                "prompt",
+                command::builtins::PROMPT,
+            ),
+            (
+                Commands::Module {
+                    name: None,
+                    list: false,
+                    properties: Properties::default(),
+                },
+                "module",
+                command::builtins::MODULE,
+            ),
+            (
+                Commands::Statusline {
+                    provider: Statuslines::ClaudeCode,
+                    profile: None,
+                    properties: Properties::default(),
+                },
+                "statusline",
+                command::builtins::STATUSLINE,
+            ),
+            (
+                Commands::Init {
+                    shell: "bash".to_string(),
+                    print_full_init: false,
+                },
+                "init",
+                command::builtins::INIT,
+            ),
+            (
+                Commands::Completions {
+                    shell: CompletionShell::Bash,
+                },
+                "completions",
+                command::builtins::COMPLETIONS,
+            ),
+        ];
+
+        for (cmd, expected_name, expected_meta) in test_cases {
+            let actual_name = cmd.name();
+            let actual_meta = cmd.metadata();
+
+            assert_eq!(actual_name, expected_name, "Command name mismatch");
+            assert_eq!(
+                actual_meta, expected_meta,
+                "Metadata mismatch for command '{}'",
+                expected_name
+            );
+        }
+    }
 }

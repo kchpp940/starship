@@ -1015,7 +1015,249 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn non_config_write_commands_are_not_marked_as_configuration_writing() {
+        for &name in NON_CONFIG_WRITE_COMMANDS {
+            let meta = ALL_COMMANDS
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, m)| *m)
+                .unwrap_or_else(|| panic!("Command '{}' not found in ALL_COMMANDS", name));
+
+            assert!(
+                !meta.is_configuration_writing(),
+                "Command '{}' should NOT be marked as configuration_writing",
+                name
+            );
+
+            if name != "preset" {
+                assert!(
+                    !meta.can_write_files,
+                    "Command '{}' should have can_write_files = false",
+                    name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_non_config_write_commands_cover_all_except_config_and_toggle() {
+        let config_write_names: HashSet<_> = EXPECTED_CONFIG_WRITE_NAMES
+            .iter()
+            .copied()
+            .collect();
+
+        let non_config_write_names: HashSet<_> = NON_CONFIG_WRITE_COMMANDS
+            .iter()
+            .copied()
+            .collect();
+
+        for (name, _) in ALL_COMMANDS {
+            if config_write_names.contains(name) {
+                assert!(
+                    !non_config_write_names.contains(name),
+                    "Command '{}' is in both EXPECTED_CONFIG_WRITE_NAMES and NON_CONFIG_WRITE_COMMANDS",
+                    name
+                );
+            } else {
+                assert!(
+                    non_config_write_names.contains(name),
+                    "Command '{}' is not in NON_CONFIG_WRITE_COMMANDS - add it to ensure it's not accidentally marked as configuration writing",
+                    name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn four_key_diagnostic_commands_are_read_only() {
+        let critical_diagnostic_commands = &[
+            ("bug-report", CommandKind::ReadOnlyDiagnostic, false, false, false),
+            ("timings", CommandKind::ReadOnlyDiagnostic, true, true, true),
+            ("explain", CommandKind::ReadOnlyDiagnostic, true, true, true),
+            ("print-config", CommandKind::ReadOnlyDiagnostic, true, true, false),
+        ];
+
+        for (name, expected_kind, creates_ctx, parses_cfg, renders_mods) in critical_diagnostic_commands {
+            let meta = ALL_COMMANDS
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, m)| *m)
+                .unwrap_or_else(|| panic!("Command '{}' not found", name));
+
+            assert_eq!(
+                meta.kind, *expected_kind,
+                "Command '{}' kind mismatch",
+                name
+            );
+            assert!(
+                meta.is_read_only_diagnostic(),
+                "Command '{}' should be read_only_diagnostic",
+                name
+            );
+            assert!(
+                !meta.is_configuration_writing(),
+                "Command '{}' should NOT be configuration_writing",
+                name
+            );
+            assert!(
+                !meta.can_write_files,
+                "Command '{}' should have can_write_files = false",
+                name
+            );
+            assert_eq!(
+                meta.creates_context, *creates_ctx,
+                "Command '{}' creates_context mismatch",
+                name
+            );
+            assert_eq!(
+                meta.parses_config, *parses_cfg,
+                "Command '{}' parses_config mismatch",
+                name
+            );
+            assert_eq!(
+                meta.renders_modules, *renders_mods,
+                "Command '{}' renders_modules mismatch",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn prompt_rendering_commands_are_not_configuration_writing() {
+        let prompt_commands = &["prompt", "module", "statusline"];
+
+        for &name in prompt_commands {
+            let meta = ALL_COMMANDS
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, m)| *m)
+                .unwrap_or_else(|| panic!("Command '{}' not found", name));
+
+            assert!(
+                meta.is_prompt_rendering(),
+                "Command '{}' should be prompt_rendering",
+                name
+            );
+            assert!(
+                !meta.is_configuration_writing(),
+                "Command '{}' should NOT be configuration_writing",
+                name
+            );
+            assert!(
+                !meta.is_read_only_diagnostic(),
+                "Command '{}' should NOT be read_only_diagnostic",
+                name
+            );
+            assert!(
+                !meta.can_write_files,
+                "Command '{}' should have can_write_files = false",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn shell_integration_commands_are_not_configuration_writing() {
+        let shell_commands = &["init", "completions"];
+
+        for &name in shell_commands {
+            let meta = ALL_COMMANDS
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, m)| *m)
+                .unwrap_or_else(|| panic!("Command '{}' not found", name));
+
+            assert!(
+                matches!(meta.kind, CommandKind::ShellIntegration),
+                "Command '{}' should be ShellIntegration",
+                name
+            );
+            assert!(
+                !meta.is_configuration_writing(),
+                "Command '{}' should NOT be configuration_writing",
+                name
+            );
+            assert!(
+                !meta.is_read_only_diagnostic(),
+                "Command '{}' should NOT be read_only_diagnostic",
+                name
+            );
+            assert!(
+                !meta.is_prompt_rendering(),
+                "Command '{}' should NOT be prompt_rendering",
+                name
+            );
+            assert!(
+                !meta.can_write_files,
+                "Command '{}' should have can_write_files = false",
+                name
+            );
+            assert!(
+                !meta.creates_context,
+                "Command '{}' should not create Context",
+                name
+            );
+            assert!(
+                !meta.parses_config,
+                "Command '{}' should not parse config",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn preset_can_write_but_is_not_configuration_writing() {
+        let meta = ALL_COMMANDS
+            .iter()
+            .find(|(n, _)| *n == "preset")
+            .map(|(_, m)| *m)
+            .unwrap();
+
+        assert!(
+            meta.can_write_files,
+            "preset should have can_write_files = true (for --output flag)"
+        );
+        assert!(
+            !meta.is_configuration_writing(),
+            "preset should NOT be marked as configuration_writing"
+        );
+        assert!(
+            matches!(meta.kind, CommandKind::Utility),
+            "preset should be in Utility category"
+        );
+    }
 }
 
 /// Expected configuration-writing command names (for test validation).
-const EXPECTED_CONFIG_WRITE_NAMES: &[&str] = &["config", "toggle"];
+/// ONLY these commands should be able to modify starship configuration files.
+/// This list is used by tests to enforce the security boundary that prevents
+/// other commands from accidentally being granted write access to config.
+pub const EXPECTED_CONFIG_WRITE_NAMES: &[&str] = &["config", "toggle"];
+
+/// Commands that are explicitly NOT configuration-writing commands.
+/// These commands MUST NOT be able to modify starship configuration files.
+/// This list is used by tests to ensure these commands are not accidentally
+/// marked as configuration-writing.
+///
+/// Each command in this list is verified to:
+/// - NOT have `is_configuration_writing() = true`
+/// - NOT have `can_write_files = true` (except for special cases like 'preset')
+/// - Be properly classified in their respective categories
+pub const NON_CONFIG_WRITE_COMMANDS: &[&str] = &[
+    "bug-report",
+    "timings",
+    "explain",
+    "print-config",
+    "prompt",
+    "module",
+    "statusline",
+    "init",
+    "completions",
+    "preset",
+    "session",
+    "time",
+    #[cfg(feature = "config-schema")]
+    "config-schema",
+];
