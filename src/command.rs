@@ -1,3 +1,30 @@
+//! Command metadata and classification system.
+//!
+//! # IMPORTANT SYNCHRONIZATION REQUIREMENT
+//!
+//! This module MUST be kept in sync with `main.rs`'s `Commands` enum.
+//! When adding a new command to `main.rs`:
+//! 1. Add a corresponding builtin constant in the `builtins` module below
+//! 2. Add an entry to `ALL_COMMANDS`
+//! 3. Add an entry to the appropriate category list (e.g., `PROMPT_RENDERING_COMMANDS`)
+//! 4. Update `main.rs`'s `Commands::metadata()` and `Commands::name()` methods
+//!
+//! # CATEGORY BOUNDARIES (ENFORCED BY TESTS)
+//!
+//! - `ConfigurationWriting`: ONLY `config` and `toggle` can write to starship config
+//! - `ReadOnlyDiagnostic`: `bug-report`, `timings`, `explain`, `print-config` - read-only
+//! - `PromptRendering`: `prompt`, `module`, `statusline` - render prompt output
+//! - `ShellIntegration`: `init`, `completions` - shell integration scripts
+//! - `Utility`: `preset`, `session`, `time` - miscellaneous utilities
+//!
+//! # SECURITY BOUNDARY
+//!
+//! The tests in this module enforce that:
+//! - Only `config` and `toggle` are marked as `ConfigurationWriting`
+//! - `ConfigurationWriting` is the ONLY category that implies config modification capability
+//! - All diagnostic commands are read-only
+//! - Prompt and shell commands are NOT in diagnostic category
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandKind {
     ReadOnlyDiagnostic,
@@ -6,6 +33,32 @@ pub enum CommandKind {
     ShellIntegration,
     Utility,
 }
+
+/// Expected command names from `main.rs`'s `Commands` enum.
+///
+/// This list is used by tests to verify that `ALL_COMMANDS` contains
+/// exactly the commands defined in `main.rs`. When adding a new command,
+/// update both this list and `ALL_COMMANDS`.
+///
+/// Generated from: `src/main.rs:66-163` (Commands enum)
+pub const EXPECTED_COMMAND_NAMES: &[&str] = &[
+    "bug-report",
+    "timings",
+    "explain",
+    "print-config",
+    "config",
+    "toggle",
+    "prompt",
+    "module",
+    "statusline",
+    "init",
+    "completions",
+    "preset",
+    "session",
+    "time",
+    #[cfg(feature = "config-schema")]
+    "config-schema",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandMetadata {
@@ -697,4 +750,272 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn all_commands_matches_expected_names() {
+        let all_names: HashSet<_> = ALL_COMMANDS.iter().map(|(name, _)| *name).collect();
+        let expected_names: HashSet<_> = EXPECTED_COMMAND_NAMES.iter().copied().collect();
+
+        let missing: Vec<_> = expected_names.difference(&all_names).collect();
+        let extra: Vec<_> = all_names.difference(&expected_names).collect();
+
+        assert!(
+            missing.is_empty(),
+            "Commands in EXPECTED_COMMAND_NAMES but not in ALL_COMMANDS: {:?}\n\
+             HINT: Add these commands to ALL_COMMANDS in command.rs",
+            missing
+        );
+        assert!(
+            extra.is_empty(),
+            "Commands in ALL_COMMANDS but not in EXPECTED_COMMAND_NAMES: {:?}\n\
+             HINT: Update EXPECTED_COMMAND_NAMES in command.rs or remove the extra entries",
+            extra
+        );
+        assert_eq!(
+            all_names.len(),
+            expected_names.len(),
+            "ALL_COMMANDS and EXPECTED_COMMAND_NAMES have different lengths"
+        );
+    }
+
+    #[test]
+    fn preset_can_write_files_but_is_not_configuration_writing() {
+        let (preset_name, preset_meta) = ALL_COMMANDS
+            .iter()
+            .find(|(name, _)| *name == "preset")
+            .expect("preset command not found");
+
+        assert_eq!(preset_name, &"preset");
+        assert!(
+            preset_meta.can_write_files,
+            "preset should have can_write_files = true (for --output flag)"
+        );
+        assert!(
+            !preset_meta.is_configuration_writing(),
+            "preset should NOT be marked as configuration writing"
+        );
+        assert!(
+            matches!(preset_meta.kind, CommandKind::Utility),
+            "preset should be in Utility category"
+        );
+    }
+
+    #[test]
+    fn configuration_writing_is_the_only_category_that_can_modify_config() {
+        for (name, meta) in ALL_COMMANDS {
+            if meta.is_configuration_writing() {
+                assert!(
+                    meta.can_write_files,
+                    "Configuration writing command '{}' must have can_write_files = true",
+                    name
+                );
+                assert!(
+                    EXPECTED_CONFIG_WRITE_NAMES.contains(&name),
+                    "Command '{}' is configuration writing but not in EXPECTED_CONFIG_WRITE_NAMES",
+                    name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn prompt_commands_are_not_in_diagnostic_category() {
+        let prompt_names: HashSet<_> = PROMPT_RENDERING_COMMANDS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+
+        let diagnostic_names: HashSet<_> = READ_ONLY_DIAGNOSTIC_COMMANDS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+
+        let intersection: Vec<_> = prompt_names
+            .intersection(&diagnostic_names)
+            .collect();
+
+        assert!(
+            intersection.is_empty(),
+            "Commands should not be both prompt-rendering and diagnostic: {:?}",
+            intersection
+        );
+
+        for (name, meta) in PROMPT_RENDERING_COMMANDS {
+            assert!(
+                meta.is_prompt_rendering(),
+                "Prompt command '{}' should be marked as prompt_rendering",
+                name
+            );
+            assert!(
+                !meta.is_read_only_diagnostic(),
+                "Prompt command '{}' should NOT be marked as read_only_diagnostic",
+                name
+            );
+            assert!(
+                !meta.is_configuration_writing(),
+                "Prompt command '{}' should NOT be marked as configuration_writing",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn shell_commands_are_not_in_diagnostic_category() {
+        let shell_names: HashSet<_> = SHELL_INTEGRATION_COMMANDS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+
+        let diagnostic_names: HashSet<_> = READ_ONLY_DIAGNOSTIC_COMMANDS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+
+        let intersection: Vec<_> = shell_names
+            .intersection(&diagnostic_names)
+            .collect();
+
+        assert!(
+            intersection.is_empty(),
+            "Commands should not be both shell-integration and diagnostic: {:?}",
+            intersection
+        );
+
+        for (name, meta) in SHELL_INTEGRATION_COMMANDS {
+            assert!(
+                matches!(meta.kind, CommandKind::ShellIntegration),
+                "Shell command '{}' should be in ShellIntegration category",
+                name
+            );
+            assert!(
+                !meta.is_read_only_diagnostic(),
+                "Shell command '{}' should NOT be marked as read_only_diagnostic",
+                name
+            );
+            assert!(
+                !meta.is_configuration_writing(),
+                "Shell command '{}' should NOT be marked as configuration_writing",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn exactly_two_configuration_writing_commands() {
+        let config_writing: Vec<_> = ALL_COMMANDS
+            .iter()
+            .filter(|(_, meta)| meta.is_configuration_writing())
+            .map(|(name, _)| *name)
+            .collect();
+
+        assert_eq!(
+            config_writing.len(),
+            2,
+            "Expected exactly 2 configuration writing commands, got {}: {:?}",
+            config_writing.len(),
+            config_writing
+        );
+
+        assert!(
+            config_writing.contains(&"config"),
+            "config should be a configuration writing command"
+        );
+        assert!(
+            config_writing.contains(&"toggle"),
+            "toggle should be a configuration writing command"
+        );
+    }
+
+    #[test]
+    fn diagnostic_commands_include_all_expected() {
+        let expected_diagnostic = &[
+            "bug-report",
+            "timings",
+            "explain",
+            "print-config",
+            #[cfg(feature = "config-schema")]
+            "config-schema",
+        ];
+
+        let actual: HashSet<_> = READ_ONLY_DIAGNOSTIC_COMMANDS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+
+        for name in expected_diagnostic {
+            assert!(
+                actual.contains(name),
+                "Expected diagnostic command '{}' not found",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn no_command_is_in_multiple_primary_categories() {
+        for (name, meta) in ALL_COMMANDS {
+            let category_count = [
+                meta.is_read_only_diagnostic(),
+                meta.is_configuration_writing(),
+                meta.is_prompt_rendering(),
+                matches!(meta.kind, CommandKind::ShellIntegration),
+                matches!(meta.kind, CommandKind::Utility),
+            ]
+            .iter()
+            .filter(|&&x| x)
+            .count();
+
+            assert_eq!(
+                category_count, 1,
+                "Command '{}' should be in exactly one primary category",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn utility_commands_are_correctly_classified() {
+        let utility_commands: Vec<_> = ALL_COMMANDS
+            .iter()
+            .filter(|(_, meta)| matches!(meta.kind, CommandKind::Utility))
+            .map(|(name, _)| *name)
+            .collect();
+
+        let expected = &["preset", "session", "time"];
+
+        for name in expected {
+            assert!(
+                utility_commands.contains(name),
+                "Expected utility command '{}' not found",
+                name
+            );
+        }
+
+        for name in &utility_commands {
+            let meta = ALL_COMMANDS
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, m)| *m)
+                .unwrap();
+
+            assert!(
+                !meta.is_read_only_diagnostic(),
+                "Utility command '{}' should not be diagnostic",
+                name
+            );
+            assert!(
+                !meta.is_configuration_writing(),
+                "Utility command '{}' should not be configuration writing",
+                name
+            );
+            assert!(
+                !meta.is_prompt_rendering(),
+                "Utility command '{}' should not be prompt rendering",
+                name
+            );
+        }
+    }
 }
+
+/// Expected configuration-writing command names (for test validation).
+const EXPECTED_CONFIG_WRITE_NAMES: &[&str] = &["config", "toggle"];
