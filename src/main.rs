@@ -10,7 +10,7 @@ use clap_complete::generate;
 use rand::RngExt;
 use starship::context::{Context, Properties, Target};
 use starship::module::ALL_MODULES;
-use starship::{bug_report, configure, init, logger, num_rayon_threads, print, shadow};
+use starship::{bug_report, command, configure, init, logger, num_rayon_threads, print, shadow};
 
 #[derive(Parser, Debug)]
 #[clap(
@@ -160,6 +160,50 @@ enum Commands {
     #[cfg(feature = "config-schema")]
     /// Generate a schema for the starship configuration as JSON-schema
     ConfigSchema,
+}
+
+impl Commands {
+    pub const fn metadata(&self) -> command::CommandMetadata {
+        match self {
+            Commands::BugReport => command::builtins::BUG_REPORT,
+            Commands::Timings(_) => command::builtins::TIMINGS,
+            Commands::Explain(_) => command::builtins::EXPLAIN,
+            Commands::PrintConfig { .. } => command::builtins::PRINT_CONFIG,
+            Commands::Config { .. } => command::builtins::CONFIG,
+            Commands::Toggle { .. } => command::builtins::TOGGLE,
+            Commands::Prompt { .. } => command::builtins::PROMPT,
+            Commands::Module { .. } => command::builtins::MODULE,
+            Commands::Statusline { .. } => command::builtins::STATUSLINE,
+            Commands::Init { .. } => command::builtins::INIT,
+            Commands::Completions { .. } => command::builtins::COMPLETIONS,
+            Commands::Preset { .. } => command::builtins::PRESET,
+            Commands::Session => command::builtins::SESSION,
+            Commands::Time => command::builtins::TIME,
+            #[cfg(feature = "config-schema")]
+            Commands::ConfigSchema => command::builtins::CONFIG_SCHEMA,
+        }
+    }
+
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Commands::BugReport => "bug-report",
+            Commands::Timings(_) => "timings",
+            Commands::Explain(_) => "explain",
+            Commands::PrintConfig { .. } => "print-config",
+            Commands::Config { .. } => "config",
+            Commands::Toggle { .. } => "toggle",
+            Commands::Prompt { .. } => "prompt",
+            Commands::Module { .. } => "module",
+            Commands::Statusline { .. } => "statusline",
+            Commands::Init { .. } => "init",
+            Commands::Completions { .. } => "completions",
+            Commands::Preset { .. } => "preset",
+            Commands::Session => "session",
+            Commands::Time => "time",
+            #[cfg(feature = "config-schema")]
+            Commands::ConfigSchema => "config-schema",
+        }
+    }
 }
 
 fn main() {
