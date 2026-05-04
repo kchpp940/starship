@@ -13,6 +13,7 @@ pub mod config;
 pub mod configs;
 pub mod configure;
 pub mod context;
+pub mod diagnose;
 pub mod formatter;
 pub mod init;
 pub mod logger;

@@ -10,7 +10,7 @@ use clap_complete::generate;
 use rand::RngExt;
 use starship::context::{Context, Properties, Target};
 use starship::module::ALL_MODULES;
-use starship::{bug_report, configure, init, logger, num_rayon_threads, print, shadow};
+use starship::{bug_report, configure, diagnose, init, logger, num_rayon_threads, print, shadow};
 
 #[derive(Parser, Debug)]
 #[clap(
@@ -80,6 +80,8 @@ enum Commands {
         /// Value to place into that key
         value: Option<String>,
     },
+    /// Diagnose potential issues with your starship configuration
+    Diagnose,
     /// Explains the currently showing modules
     Explain(Properties),
     ///  Prints the shell function used to execute starship
@@ -270,6 +272,7 @@ fn main() {
             configure::toggle_configuration(&Context::default(), &name, &value);
         }
         Commands::BugReport => bug_report::create(),
+        Commands::Diagnose => diagnose::run_diagnose(),
         Commands::Time => {
             match SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
