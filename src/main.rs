@@ -358,3 +358,237 @@ fn init_global_threadpool() {
         .build_global()
         .expect("Failed to initialize worker thread pool");
 }
+
+#[cfg(test)]
+mod command_boundary_tests {
+    use super::*;
+    use clap::CommandFactory;
+    use starship::command;
+    use std::collections::HashSet;
+
+    #[test]
+    fn clap_subcommands_match_expected_names() {
+        let cmd = Cli::command();
+        let clap_names: HashSet<_> = cmd
+            .get_subcommands()
+            .map(|subcmd| subcmd.get_name())
+            .collect();
+
+        let expected_names: HashSet<_> = command::EXPECTED_COMMAND_NAMES
+            .iter()
+            .copied()
+            .collect();
+
+        let missing: Vec<_> = expected_names.difference(&clap_names).collect();
+        let extra: Vec<_> = clap_names.difference(&expected_names).collect();
+
+        assert!(
+            missing.is_empty(),
+            "Commands in EXPECTED_COMMAND_NAMES but not in clap Commands enum: {:?}\n\
+             HINT: Add these variants to the Commands enum in main.rs",
+            missing
+        );
+        assert!(
+            extra.is_empty(),
+            "Commands in clap Commands enum but not in EXPECTED_COMMAND_NAMES: {:?}\n\
+             HINT: Add these to command.rs's EXPECTED_COMMAND_NAMES and ALL_COMMANDS",
+            extra
+        );
+    }
+
+    #[test]
+    fn commands_name_method_matches_expected() {
+        let all_command_names: HashSet<&str> = command::ALL_COMMANDS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+
+        let expected_names: HashSet<_> = command::EXPECTED_COMMAND_NAMES
+            .iter()
+            .copied()
+            .collect();
+
+        assert_eq!(
+            all_command_names, expected_names,
+            "ALL_COMMANDS names must match EXPECTED_COMMAND_NAMES"
+        );
+    }
+
+    #[test]
+    fn only_config_and_toggle_are_configuration_writing() {
+        let config_writing_from_metadata: HashSet<_> = command::ALL_COMMANDS
+            .iter()
+            .filter(|(_, meta)| meta.is_configuration_writing())
+            .map(|(name, _)| *name)
+            .collect();
+
+        let expected = &["config", "toggle"];
+        let expected_set: HashSet<_> = expected.iter().copied().collect();
+
+        assert_eq!(
+            config_writing_from_metadata, expected_set,
+            "Only 'config' and 'toggle' should be marked as configuration_writing"
+        );
+    }
+
+    #[test]
+    fn verify_configuration_writing_commands_have_write_metadata() {
+        for (name, meta) in command::ALL_COMMANDS {
+            if meta.is_configuration_writing() {
+                assert!(
+                    meta.can_write_files,
+                    "Configuration writing command '{}' must have can_write_files = true",
+                    name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn diagnostic_commands_are_read_only() {
+        let diagnostic_names: HashSet<_> = command::READ_ONLY_DIAGNOSTIC_COMMANDS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+
+        for (name, meta) in command::ALL_COMMANDS {
+            if meta.is_read_only_diagnostic() {
+                assert!(
+                    diagnostic_names.contains(name),
+                    "Command '{}' is marked read_only_diagnostic but not in READ_ONLY_DIAGNOSTIC_COMMANDS",
+                    name
+                );
+                assert!(
+                    !meta.can_write_files,
+                    "Diagnostic command '{}' must not write files",
+                    name
+                );
+            }
+        }
+    }
+
+    fn all_commands_variants() -> Vec<Commands> {
+        vec![
+            Commands::BugReport,
+            Commands::Completions {
+                shell: CompletionShell::Bash,
+            },
+            Commands::Config {
+                name: None,
+                value: None,
+            },
+            Commands::Explain(Properties::default()),
+            Commands::Init {
+                shell: "bash".to_string(),
+                print_full_init: false,
+            },
+            Commands::Module {
+                name: None,
+                list: false,
+                properties: Properties::default(),
+            },
+            Commands::Preset {
+                name: None,
+                output: None,
+                list: false,
+            },
+            Commands::PrintConfig {
+                default: false,
+                name: vec![],
+            },
+            Commands::Prompt {
+                right: false,
+                profile: None,
+                continuation: false,
+                properties: Properties::default(),
+            },
+            Commands::Session,
+            Commands::Statusline {
+                provider: Statuslines::ClaudeCode,
+                profile: None,
+                properties: Properties::default(),
+            },
+            Commands::Time,
+            Commands::Timings(Properties::default()),
+            Commands::Toggle {
+                name: "status".to_string(),
+                value: "disabled".to_string(),
+            },
+            #[cfg(feature = "config-schema")]
+            Commands::ConfigSchema,
+        ]
+    }
+
+    #[test]
+    fn only_config_and_toggle_variants_have_write_metadata() {
+        let commands = all_commands_variants();
+
+        for cmd in &commands {
+            let meta = cmd.metadata();
+            let name = cmd.name();
+
+            if meta.is_configuration_writing() {
+                assert!(
+                    name == "config" || name == "toggle",
+                    "Command '{}' has is_configuration_writing = true but should not",
+                    name
+                );
+                assert!(
+                    meta.can_write_files,
+                    "Configuration writing command '{}' must have can_write_files = true",
+                    name
+                );
+            } else {
+                assert!(
+                    name != "config" && name != "toggle",
+                    "Command '{}' should have is_configuration_writing = true",
+                    name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn commands_name_method_matches_metadata_name() {
+        let commands = all_commands_variants();
+
+        for cmd in &commands {
+            let name_from_method = cmd.name();
+            let meta = cmd.metadata();
+
+            let expected_name = command::ALL_COMMANDS
+                .iter()
+                .find(|(_, m)| *m == meta)
+                .map(|(n, _)| *n)
+                .expect(&format!("Metadata for command '{}' not found in ALL_COMMANDS", name_from_method));
+
+            assert_eq!(
+                name_from_method, expected_name,
+                "Command name mismatch: name() returns '{}' but ALL_COMMANDS has '{}'",
+                name_from_method, expected_name
+            );
+        }
+    }
+
+    #[test]
+    fn print_config_is_read_only_diagnostic() {
+        let print_config = Commands::PrintConfig {
+            default: false,
+            name: vec![],
+        };
+
+        let meta = print_config.metadata();
+        assert!(
+            meta.is_read_only_diagnostic(),
+            "print-config should be read_only_diagnostic"
+        );
+        assert!(
+            !meta.is_configuration_writing(),
+            "print-config should NOT be configuration_writing"
+        );
+        assert!(
+            !meta.can_write_files,
+            "print-config should have can_write_files = false"
+        );
+    }
+}
